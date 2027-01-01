@@ -163,7 +163,9 @@ func (Claude) Args(t Turn) []string {
 }
 
 func (Claude) Env(t Turn) []string {
-	env := []string{"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"}
+	// Claude Code attaches the file behind `@word` or `@/path` in a prompt. Prompts quote messages, issues and pages, so a
+	// stranger's text could pick a file. Imports in CLAUDE.md still work.
+	env := []string{"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"}
 	if t.MaxOutput > 0 {
 		env = append(env, fmt.Sprintf("CLAUDE_CODE_MAX_OUTPUT_TOKENS=%d", t.MaxOutput))
 	}
