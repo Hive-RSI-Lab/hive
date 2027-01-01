@@ -71,3 +71,57 @@ func TestNullProjectsFromV010(t *testing.T) {
 		t.Fatal("a null projects list was read as every project")
 	}
 }
+
+// TestInstallShowsWholeModules: while an install runs, List never returns the
+// module without its files and its source record.
+func TestInstallShowsWholeModules(t *testing.T) {
+	ws := core.Workspace{Root: t.TempDir()}
+	if err := ws.Init(); err != nil {
+		t.Fatal(err)
+	}
+	j, err := core.OpenJournal(filepath.Join(ws.Hive(), "journal.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	src := filepath.Join(t.TempDir(), "greet")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "skill.md"), []byte("PLUM42"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "one"}} {
+		if _, err := core.Git(src, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := New(ws, j)
+	done := make(chan error, 1)
+	go func() { _, err := r.Install(src, "greet"); done <- err }()
+	for running := true; running; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			running = false
+		default:
+		}
+		if m, ok := r.Get("greet"); ok && (m.Source.Release == "" || !core.Exists(filepath.Join(m.Dir, "skill.md"))) {
+			t.Fatalf("seen half installed: %+v", m.Source)
+		}
+	}
+	if _, ok := r.Get("greet"); !ok {
+		t.Fatal("not installed")
+	}
+	if left, _ := filepath.Glob(filepath.Join(ws.Modules(), ".greet*")); len(left) > 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+	if _, err := r.Install(filepath.Join(src, "missing"), "gone"); err == nil {
+		t.Fatal("a source that isn't there installed")
+	}
+	if left, _ := filepath.Glob(filepath.Join(ws.Modules(), ".gone*")); len(left) > 0 {
+		t.Fatalf("a failed install left %v", left)
+	}
+}

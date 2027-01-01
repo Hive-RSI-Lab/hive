@@ -309,21 +309,29 @@ func (r *Registry) Install(url, name string) (Module, error) {
 	if core.Exists(dir) {
 		return Module{}, fmt.Errorf("%s already exists", dir)
 	}
-	if _, err := core.GitT(10*time.Minute, "", "clone", "-q", url, dir); err != nil {
-		os.RemoveAll(dir)
+	// Cloned under a dot name, which List skips, and moved in whole: a module seen mid-clone had no source record and lacked files.
+	tmp := filepath.Join(r.ws.Modules(), "."+name+".installing")
+	os.RemoveAll(tmp) // left by an install that was cut off
+	defer os.RemoveAll(tmp)
+	if _, err := core.GitT(10*time.Minute, "", "clone", "-q", url, tmp); err != nil {
 		return Module{}, err
 	}
-	m, err := r.record(url, name)
-	if err != nil { // a clone with no source record must not stay behind
-		os.RemoveAll(dir)
+	rel, err := record(tmp, url, name)
+	if err != nil {
+		return Module{}, err
 	}
-	return m, err
+	if err := os.Rename(tmp, dir); err != nil {
+		return Module{}, err
+	}
+	r.j.MustAppend("module.installed", map[string]string{"module": name, "source": url, "release": rel})
+	m, _ := r.Get(name)
+	return m, nil
 }
 
-func (r *Registry) record(url, name string) (Module, error) {
-	dir := filepath.Join(r.ws.Modules(), name)
+// record checks out the newest release in a fresh clone and writes where it came from.
+func record(dir, url, name string) (string, error) {
 	if !core.Exists(filepath.Join(dir, ".git")) {
-		return Module{}, fmt.Errorf("module %s did not clone", name)
+		return "", fmt.Errorf("module %s did not clone", name)
 	}
 	core.Git(dir, "fetch", "-q", "--tags")
 	rel := latestTag(dir)
@@ -333,13 +341,7 @@ func (r *Registry) record(url, name string) (Module, error) {
 		rel, _ = core.Git(dir, "rev-parse", "--short", "HEAD")
 	}
 	commit, _ := core.Git(dir, "rev-parse", "HEAD")
-	s := Source{Source: url, Release: rel, Commit: commit, Installed: time.Now().UTC(), Projects: []string{"*"}}
-	if err := writeSource(dir, s); err != nil {
-		return Module{}, err
-	}
-	r.j.MustAppend("module.installed", map[string]string{"module": name, "source": url, "release": rel})
-	m, _ := r.Get(name)
-	return m, nil
+	return rel, writeSource(dir, Source{Source: url, Release: rel, Commit: commit, Installed: time.Now().UTC(), Projects: []string{"*"}})
 }
 
 // Update moves git-sourced modules to their source's newest release, or its
